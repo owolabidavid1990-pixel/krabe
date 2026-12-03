@@ -22,18 +22,19 @@
   // 1. SUPABASE & PAYSTACK CREDENTIALS (TWO SEPARATE ENVIRONMENTS)
   // =========================================================================
   const ENV_CONFIGS = {
-    // Development Project (used when running on VS Code Live Server / localhost)
+    // Development Project (used when running on VS Code Live Server / localhost / .vercel.app previews)
+    // TODO: Set supabaseUrl & publishableKey once your paid Supabase test branch is created
     development: {
-      supabaseUrl: normalizeUrl('https://myqtjagrzcgchfxhixzw.supabase.co/rest/v1/'),
+      supabaseUrl: '',
       publishableKey: 'sb_publishable_VYAE1NTo38INYJzHE0j8CQ_Nd6jUSx6',
       paystackPublicKey: 'pk_test_794ad03e520abfefe726e8bb103fcd9dd4da1baf',
       envName: 'Development (Live Server / Localhost)'
     },
 
-    // Production Project (used when running on live hosted domain / Vercel / Netlify)
+    // Production Project (used when running on live hosted domain)
     production: {
-      supabaseUrl: normalizeUrl('https://gwknzycxxafhcyubtpps.supabase.co/rest/v1/'),
-      publishableKey: 'sb_publishable_4M35YS4iivlnHaLcbvlKRA_I5id9F_k',
+      supabaseUrl: normalizeUrl('https://myqtjagrzcgchfxhixzw.supabase.co/rest/v1/'),
+      publishableKey: 'sb_publishable_VYAE1NTo38INYJzHE0j8CQ_Nd6jUSx6',
       paystackPublicKey: 'pk_live_9223d76a6805bb64c6b0796282bfba8db0508753',
       envName: 'Production (Live Storefront)'
     }
