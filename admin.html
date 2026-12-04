@@ -5827,25 +5827,6 @@
       bespoke: { userId: null, measId: null, measTab: 'user', measQuery: '' }
     };
 
-    function getCustomOrderStorageObject(url) {
-      if (typeof url !== 'string' || !url.startsWith('http')) return null;
-      try {
-        const parsed = new URL(url);
-        const marker = '/storage/v1/object/public/';
-        const markerIndex = parsed.pathname.indexOf(marker);
-        if (markerIndex < 0) return null;
-        const objectParts = parsed.pathname.slice(markerIndex + marker.length).split('/');
-        const bucket = decodeURIComponent(objectParts.shift() || '');
-        const path = objectParts.map(part => decodeURIComponent(part)).join('/');
-        const filename = path.split('/').pop() || '';
-        const isCustomOrderUpload = /^(fabrics|inspo)_\d+_[a-z0-9]+\.webp$/i.test(filename);
-        const uploadBuckets = ['product-images', 'product_images', 'custom_orders', 'custom-orders', 'avatars'];
-        return uploadBuckets.includes(bucket) && isCustomOrderUpload && path.includes('/') ? { bucket, path } : null;
-      } catch (err) {
-        return null;
-      }
-    }
-
     async function openEditBespokeOrder(orderId) {
       const client = getSupabase();
       if (!client) {
@@ -5980,10 +5961,6 @@
       editBespokeState = {
         orderId: order.id,
         orderRef: order.request_id || ('#BES-' + order.id.slice(0, 6).toUpperCase()),
-        originalPhotoUrls: dbItems.flatMap(it => [
-          ...(Array.isArray(it.fabric_photos) ? it.fabric_photos : (it.fabric_photos ? [it.fabric_photos] : [])),
-          ...(Array.isArray(it.inspiration_photos) ? it.inspiration_photos : (it.inspiration_photos ? [it.inspiration_photos] : []))
-        ]).filter(url => typeof url === 'string'),
         step: 1,
         itemType: 'catalog',
         client: {
@@ -6051,7 +6028,6 @@
       if (zeroAlert) zeroAlert.style.display = 'none';
       editBespokeState.orderId = null;
       editBespokeState.items = [];
-      editBespokeState.originalPhotoUrls = [];
       editBespokeState.editingItemIndex = -1;
     }
 
@@ -7380,7 +7356,6 @@
 
         let res = null;
         let rpcErr = null;
-        let rpcSaveSucceeded = false;
         try {
           const rpcRes = await client.rpc('create_custom_order', {
             p_order: p_order,
@@ -7388,7 +7363,6 @@
           });
           res = rpcRes.data;
           rpcErr = rpcRes.error;
-          rpcSaveSucceeded = !rpcErr && res?.success === true;
         } catch (e) {
           rpcErr = e;
         }
@@ -7428,24 +7402,6 @@
             });
           }
           res = { request_id: editBespokeState.orderRef };
-        }
-
-        if (rpcSaveSucceeded) {
-          const currentOrderPhotos = new Set(p_items.flatMap(item => [
-            ...(Array.isArray(item.fabric_photos) ? item.fabric_photos : []),
-            ...(Array.isArray(item.inspiration_photos) ? item.inspiration_photos : [])
-          ]).filter(url => typeof url === 'string'));
-          const obsoleteObjects = new Map();
-          (editBespokeState.originalPhotoUrls || []).forEach(url => {
-            if (currentOrderPhotos.has(url)) return;
-            const object = getCustomOrderStorageObject(url);
-            if (object) obsoleteObjects.set(`${object.bucket}/${object.path}`, object);
-          });
-
-          for (const object of obsoleteObjects.values()) {
-            const { error: removeErr } = await client.storage.from(object.bucket).remove([object.path]);
-            if (removeErr) console.warn('[Admin] Could not remove replaced custom order photo:', removeErr);
-          }
         }
 
         const generatedRef = res?.request_id || editBespokeState.orderRef || 'Updated';
@@ -9357,23 +9313,6 @@
       }).join('');
     }
 
-    function getProductStorageObject(url) {
-      if (typeof url !== 'string' || !url.startsWith('http')) return null;
-      try {
-        const parsed = new URL(url);
-        const marker = '/storage/v1/object/public/';
-        const markerIndex = parsed.pathname.indexOf(marker);
-        if (markerIndex < 0) return null;
-        const objectParts = parsed.pathname.slice(markerIndex + marker.length).split('/');
-        const bucket = decodeURIComponent(objectParts.shift() || '');
-        const path = objectParts.map(part => decodeURIComponent(part)).join('/');
-        const allowedBuckets = ['product-images', 'product_images', 'products'];
-        return allowedBuckets.includes(bucket) && path ? { bucket, path } : null;
-      } catch (err) {
-        return null;
-      }
-    }
-
     async function saveProductEdit() {
       const client = getSupabase();
       if (!client) {
@@ -9417,25 +9356,6 @@
       setProductModalBusyState(true, 'edit', 'Compressing & Uploading Photos...');
 
       try {
-        // Keep the saved image URLs so replaced or removed RTW images can be cleaned up after save.
-        let previousProductImages = [];
-        let previousProductImagesLoaded = false;
-        if (type === 'ready to wear') {
-          const { data: previousVariants, error: previousVariantsErr } = await client
-            .from('product_variation')
-            .select('main_image, gallery_images')
-            .eq('product_id', productId);
-          if (!previousVariantsErr && Array.isArray(previousVariants)) {
-            previousProductImagesLoaded = true;
-            previousProductImages = previousVariants.flatMap(v => [
-              v.main_image,
-              ...(Array.isArray(v.gallery_images) ? v.gallery_images : [])
-            ]).filter(Boolean);
-          } else {
-            console.warn('[Admin] Could not capture old product image URLs; cleanup will be skipped:', previousVariantsErr);
-          }
-        }
-
         // Upload any newly selected base64 images (main_image and gallery_images) to Supabase Storage
         for (let i = 0; i < editProductState.variations.length; i++) {
           const v = editProductState.variations[i];
@@ -9466,7 +9386,6 @@
         setProductModalBusyState(true, 'edit', 'Saving Product Changes...');
 
         let rpcSuccess = false;
-        let fallbackSaveSucceeded = false;
         try {
           const { data: rpcData, error: rpcErr } = await client.rpc('update_product', {
             p_product: {
@@ -9524,7 +9443,6 @@
             .eq('id', productId);
 
           if (prodErr) throw prodErr;
-          let fallbackWritesSucceeded = true;
 
           // 2. Delete removed variations
           if (editProductState.deletedVariantIds.length > 0) {
@@ -9532,10 +9450,7 @@
               .from('product_variation')
               .delete()
               .in('id', editProductState.deletedVariantIds);
-            if (delErr) {
-              fallbackWritesSucceeded = false;
-              console.warn('[Admin] Error deleting variations:', delErr);
-            }
+            if (delErr) console.warn('[Admin] Error deleting variations:', delErr);
           }
 
           // 3. Upsert / update remaining variations (quantity is NULL for MTW and Bespoke; integer for RTW)
@@ -9560,51 +9475,16 @@
                 .from('product_variation')
                 .update(variantPayload)
                 .eq('id', v.id);
-              if (updErr) {
-                fallbackWritesSucceeded = false;
-                console.warn('[Admin] Error updating variation:', updErr);
-              }
+              if (updErr) console.warn('[Admin] Error updating variation:', updErr);
             } else {
               // Insert new variation added during edit
               variantPayload.created_at = new Date().toISOString();
               const { error: insErr } = await client
                 .from('product_variation')
                 .insert(variantPayload);
-              if (insErr) {
-                fallbackWritesSucceeded = false;
-                console.warn('[Admin] Error inserting new variation:', insErr);
-              }
+              if (insErr) console.warn('[Admin] Error inserting new variation:', insErr);
             }
           }
-          fallbackSaveSucceeded = fallbackWritesSucceeded;
-        }
-
-        if (type === 'ready to wear' && (rpcSuccess || fallbackSaveSucceeded)) {
-          if (!previousProductImagesLoaded) {
-            console.warn('[Admin] Product save succeeded, but old image URLs were unavailable; no Storage deletes were attempted.');
-          }
-          const currentProductImages = new Set(editProductState.variations.flatMap(v => [
-            v.main_image,
-            ...(Array.isArray(v.gallery_images) ? v.gallery_images : [])
-          ]).filter(Boolean));
-          const obsoleteObjects = new Map();
-          previousProductImages.forEach(url => {
-            if (currentProductImages.has(url)) return;
-            const object = getProductStorageObject(url);
-            if (object) obsoleteObjects.set(`${object.bucket}/${object.path}`, object);
-            else console.warn('[Admin] Skipping old product image URL that is not a recognized public Storage URL.');
-          });
-
-          if (previousProductImagesLoaded && previousProductImages.length > 0 && obsoleteObjects.size === 0) {
-            console.info('[Admin] Product save succeeded; no unreferenced product Storage objects were identified for deletion.');
-          }
-          for (const object of obsoleteObjects.values()) {
-            const { error: removeErr } = await client.storage.from(object.bucket).remove([object.path]);
-            if (removeErr) console.warn(`[Admin] Could not remove product image from ${object.bucket}/${object.path}:`, removeErr);
-            else console.info(`[Admin] Removed replaced product image from ${object.bucket}/${object.path}.`);
-          }
-        } else if (type === 'ready to wear') {
-          console.warn('[Admin] Product image cleanup skipped because neither save path confirmed success.');
         }
 
         showToast(`Product "${title}" updated successfully!`);
