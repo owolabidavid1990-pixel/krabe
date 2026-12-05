@@ -5971,6 +5971,10 @@
           notes: order.description_notes || ''
         },
         items: mappedItems,
+        originalImageUrls: [...new Set(dbItems.flatMap(it => {
+          const photos = value => Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : [];
+          return [...photos(it.fabric_photos), ...photos(it.inspiration_photos)];
+        }).filter(url => typeof url === 'string' && url.trim()))],
         editingItemIndex: -1
       };
 
@@ -7404,8 +7408,67 @@
           res = { request_id: editBespokeState.orderRef };
         }
 
+        const originalImageUrls = editBespokeState.originalImageUrls || [];
+        let imageCleanupFailed = false;
+        if (originalImageUrls.length > 0) {
+          const readAllRows = async (table, columns) => {
+            const rows = [];
+            const pageSize = 1000;
+            for (let offset = 0; ; offset += pageSize) {
+              const { data, error } = await client
+                .from(table)
+                .select(columns)
+                .order('id', { ascending: true })
+                .range(offset, offset + pageSize - 1);
+              if (error) throw error;
+              rows.push(...(data || []));
+              if (!data || data.length < pageSize) break;
+            }
+            return rows;
+          };
+
+          try {
+            const [currentCustomItems, currentProductVariations] = await Promise.all([
+              readAllRows('custom_order_item', 'fabric_photos, inspiration_photos'),
+              readAllRows('product_variation', 'main_image, gallery_images')
+            ]);
+            const currentlyReferencedUrls = new Set();
+            const addUrls = value => {
+              const urls = Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : [];
+              urls.forEach(url => {
+                if (typeof url === 'string') currentlyReferencedUrls.add(url);
+              });
+            };
+
+            currentCustomItems.forEach(item => {
+              addUrls(item.fabric_photos);
+              addUrls(item.inspiration_photos);
+            });
+            currentProductVariations.forEach(variation => {
+              addUrls(variation.main_image);
+              addUrls(variation.gallery_images);
+            });
+
+            const urlsToDelete = originalImageUrls.filter(url => !currentlyReferencedUrls.has(url));
+            if (urlsToDelete.length > 0) {
+              const { error: cleanupErr } = await client.functions.invoke('delete-product-images', {
+                body: { urls: urlsToDelete }
+              });
+              if (cleanupErr) {
+                imageCleanupFailed = true;
+                console.error('[Admin] Custom order image cleanup failed:', cleanupErr);
+              }
+            }
+          } catch (cleanupErr) {
+            imageCleanupFailed = true;
+            console.error('[Admin] Could not verify or delete old custom order images:', cleanupErr);
+          }
+        }
+
         const generatedRef = res?.request_id || editBespokeState.orderRef || 'Updated';
-        showToast(`Custom order ${generatedRef} updated successfully!`);
+        showToast(imageCleanupFailed
+          ? `Custom order ${generatedRef} updated, but some old images could not be deleted.`
+          : `Custom order ${generatedRef} updated successfully!`);
 
         closeEditBespokeModal();
         await loadBespokeOrders();
