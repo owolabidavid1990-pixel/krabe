@@ -9024,6 +9024,10 @@
         id: product.id,
         type: product.type || 'made to order',
         variations: JSON.parse(JSON.stringify(variations || [])),
+        originalImageUrls: [...new Set((variations || []).flatMap(v => [
+          v.main_image,
+          ...(Array.isArray(v.gallery_images) ? v.gallery_images : [])
+        ]).filter(url => typeof url === 'string' && url.trim()))],
         deletedVariantIds: [],
         activeVariantImage: null,
         activeVariantGallery: [],
@@ -9487,7 +9491,59 @@
           }
         }
 
-        showToast(`Product "${title}" updated successfully!`);
+        const imageUrlsToConsider = editProductState.originalImageUrls || [];
+        let imageCleanupFailed = false;
+        if (imageUrlsToConsider.length > 0) {
+          const currentlyReferencedUrls = new Set();
+          const pageSize = 1000;
+          let referenceLookupFailed = false;
+
+          for (let offset = 0; ; offset += pageSize) {
+            const { data: variationRows, error: referenceErr } = await client
+              .from('product_variation')
+              .select('main_image, gallery_images')
+              .order('id', { ascending: true })
+              .range(offset, offset + pageSize - 1);
+
+            if (referenceErr) {
+              referenceLookupFailed = true;
+              imageCleanupFailed = true;
+              console.error('[Admin] Could not check whether old product images are still referenced:', referenceErr);
+              break;
+            }
+
+            for (const variation of variationRows || []) {
+              if (typeof variation.main_image === 'string') currentlyReferencedUrls.add(variation.main_image);
+              const gallery = Array.isArray(variation.gallery_images)
+                ? variation.gallery_images
+                : typeof variation.gallery_images === 'string' && variation.gallery_images
+                  ? [variation.gallery_images]
+                  : [];
+              gallery.forEach(url => {
+                if (typeof url === 'string') currentlyReferencedUrls.add(url);
+              });
+            }
+
+            if (!variationRows || variationRows.length < pageSize) break;
+          }
+
+          if (!referenceLookupFailed) {
+            const urlsToDelete = imageUrlsToConsider.filter(url => !currentlyReferencedUrls.has(url));
+            if (urlsToDelete.length > 0) {
+              const { error: cleanupErr } = await client.functions.invoke('delete-product-images', {
+                body: { urls: urlsToDelete }
+              });
+              if (cleanupErr) {
+                imageCleanupFailed = true;
+                console.error('[Admin] Product image cleanup failed:', cleanupErr);
+              }
+            }
+          }
+        }
+
+        showToast(imageCleanupFailed
+          ? `Product "${title}" updated, but some old images could not be deleted.`
+          : `Product "${title}" updated successfully!`);
         closeEditProductModal();
         await loadCatalogProducts();
 
