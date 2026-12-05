@@ -128,7 +128,7 @@ const KRABE_OPTIONS = {
     { value: 'Camel Wool', label: 'Camel Wool', code: '#C19A6B' },
     { value: 'Chocolate Brown', label: 'Chocolate Brown', code: '#3E2723' },
     { value: 'Espresso', label: 'Espresso', code: '#2B1B17' },
-    { value: 'Mocha', label: 'Mocha', code: '#493829' },
+    { value: 'Brown', label: 'Brown', code: '#5A3B22' },
     { value: 'Emerald Green', label: 'Emerald Green', code: '#0D5C3A' },
     { value: 'Forest Green', label: 'Forest Green', code: '#228B22' },
     { value: 'Olive Green', label: 'Olive Green', code: '#556B2F' },
