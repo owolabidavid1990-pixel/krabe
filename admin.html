@@ -2564,6 +2564,8 @@
       rtwOrders: [],
       bespokeOrders: [],
       fittings: [],
+      dashboardMetrics: null,
+      dashboardPriorityItems: [],
       products: [],
       vaultProfiles: [],
       studioMeasurements: [],
@@ -2621,6 +2623,10 @@
 
       const activeView = document.getElementById(`view-${tabName}`);
       if (activeView) activeView.style.display = 'block';
+
+      if (tabName === 'dashboard') {
+        loadDashboardData();
+      }
 
       const indicator = document.getElementById('adminActiveTabIndicator');
       if (indicator) {
@@ -2799,7 +2805,7 @@
         loadAdminStudioMeasurements(),
         loadStaffMembers()
       ]);
-      updateDashboardStats();
+      await loadDashboardData();
       updateAllTabCounts();
     }
 
@@ -3158,7 +3164,7 @@
 
         showToast(`Order status updated to: ${newStatus}`);
         if (previousOrder) previousOrder.status = newStatus;
-        updateDashboardStats();
+        await loadDashboardData();
         renderRtwTable();
       } catch (err) {
         console.error('[Admin] Error updating status via RPC:', err);
@@ -3812,7 +3818,7 @@
         showToast(`Commission milestone updated to: ${newStatus}`);
         const found = adminState.bespokeOrders.find(b => b.id === id);
         if (found) found.status = newStatus;
-        updateDashboardStats();
+        await loadDashboardData();
       } catch (err) {
         console.error('[Admin] Error updating bespoke status:', err);
         showToast(`Failed to update milestone: ${err.message}`);
@@ -3847,7 +3853,7 @@
         showToast(`Logged payment of ${formatNaira(amount)}!`);
         order.payment_made = newPaymentMade;
         renderBespokeTable();
-        updateDashboardStats();
+        await loadDashboardData();
       } catch (err) {
         console.error('[Admin] Error recording payment:', err);
         showToast(`Error: ${err.message}`);
@@ -7722,7 +7728,7 @@
         showToast(`Appointment status updated to: ${newStatus}`);
         const found = adminState.fittings.find(f => f.id === id);
         if (found) found.status = newStatus;
-        updateDashboardStats();
+        await loadDashboardData();
       } catch (err) {
         console.error('[Admin] Error updating appointment:', err);
         showToast(`Error: ${err.message}`);
@@ -10682,44 +10688,35 @@
       pageSize: 20
     };
 
-    function updateDashboardStats() {
-      // 1. Gross Revenue
-      const rtwRevenue = adminState.rtwOrders
-        .filter(o => o.payment_status === 'success')
-        .reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+    async function loadDashboardData() {
+      const client = getSupabase();
+      if (!client) return;
 
-      const bespokeRevenue = adminState.bespokeOrders
-        .reduce((sum, b) => sum + (Number(b.payment_made) || 0), 0);
+      try {
+        const [rtwResult, bespokeResult, fittingsResult, metricsResult] = await Promise.all([
+          client
+            .from('ready_to_wear_order')
+            .select('id, slug, user_id, email, delivery_address, total_amount, status, created_at, payment_status')
+            .in('status', ['placed', 'payment confirmed', 'processing order', 'order confirmed'])
+            .order('created_at', { ascending: false }),
+          client
+            .from('custom_order')
+            .select('id, request_id, user_id, customer_name, customer_email, total_charge, status, deadline_date, created_at')
+            .in('status', ['placed', 'processing order'])
+            .order('created_at', { ascending: false }),
+          client
+            .from('appointment')
+            .select('id, user_id, requested_date, appointment_types, notes, status')
+            .in('status', ['requested', 'confirmed'])
+            .order('requested_date', { ascending: false }),
+          client.rpc('get_admin_dashboard_metrics')
+        ]);
 
-      const totalRevenue = rtwRevenue + bespokeRevenue;
-      const revEl = document.getElementById('kpiGrossRevenue');
-      if (revEl) revEl.innerText = formatNaira(totalRevenue);
+        const queryError = rtwResult.error || bespokeResult.error || fittingsResult.error || metricsResult.error;
+        if (queryError) throw queryError;
 
-      // 2. Active Made-to-Order
-      const activeRtw = adminState.rtwOrders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled').length;
-      const rtwEl = document.getElementById('kpiRtwCount');
-      if (rtwEl) rtwEl.innerText = `${activeRtw} Orders`;
-
-      // 3. Active Bespoke
-      const activeBespoke = adminState.bespokeOrders.filter(b => b.status !== 'delivered' && b.status !== 'cancelled').length;
-      const besEl = document.getElementById('kpiBespokeCount');
-      if (besEl) besEl.innerText = `${activeBespoke} Jobs`;
-
-      // 4. Upcoming Fittings
-      const upcomingFittings = adminState.fittings.filter(f => f.status === 'requested' || f.status === 'confirmed').length;
-      const fitEl = document.getElementById('kpiFittingsCount');
-      if (fitEl) fitEl.innerText = `${upcomingFittings} Clients`;
-
-      // Priority Action Items Table
-      const priorityBody = document.getElementById('dashboardPriorityBody');
-      if (!priorityBody) return;
-
-      const priorityItems = [];
-
-      // Add pending Collection orders
-      adminState.rtwOrders
-        .filter(o => o.status === 'placed' || o.status === 'payment confirmed' || o.status === 'processing order')
-        .forEach(o => {
+        const priorityItems = [];
+        (rtwResult.data || []).forEach(o => {
           priorityItems.push({
             type: 'Collection Order',
             ref: '#' + (o.slug || o.id.slice(0, 8)).toUpperCase(),
@@ -10732,10 +10729,7 @@
           });
         });
 
-      // Add urgent custom orders
-      adminState.bespokeOrders
-        .filter(b => b.status === 'placed' || b.status === 'processing order')
-        .forEach(b => {
+        (bespokeResult.data || []).forEach(b => {
           priorityItems.push({
             type: 'Custom Order',
             ref: b.request_id || ('#BES-' + b.id.slice(0, 6)),
@@ -10748,10 +10742,7 @@
           });
         });
 
-      // Add pending appointments with email in client field
-      adminState.fittings
-        .filter(f => f.status === 'requested' || f.status === 'confirmed')
-        .forEach(f => {
+        (fittingsResult.data || []).forEach(f => {
           const profile = (adminState.vaultProfiles || []).find(p => p.id === f.user_id);
           const emailMatch = (adminState.rtwOrders || []).find(o => o.user_id === f.user_id && o.email)?.email
             || (adminState.bespokeOrders || []).find(b => b.user_id === f.user_id && b.customer_email)?.customer_email
@@ -10772,6 +10763,36 @@
             tab: 'fittings'
           });
         });
+
+        adminState.dashboardMetrics = metricsResult.data || {};
+        adminState.dashboardPriorityItems = priorityItems;
+        updateDashboardStats();
+      } catch (err) {
+        console.error('[Admin] Error loading dashboard data:', err);
+        const priorityBody = document.getElementById('dashboardPriorityBody');
+        if (priorityBody) {
+          priorityBody.innerHTML = `<tr><td colspan="6" class="admin-empty-state">Could not load dashboard data: ${escapeHtml(err.message || 'Database error')}</td></tr>`;
+        }
+      }
+    }
+
+    function updateDashboardStats() {
+      const metrics = adminState.dashboardMetrics || {};
+      const revEl = document.getElementById('kpiGrossRevenue');
+      if (revEl) revEl.innerText = formatNaira(metrics.gross_revenue);
+
+      const rtwEl = document.getElementById('kpiRtwCount');
+      if (rtwEl) rtwEl.innerText = `${Number(metrics.active_rtw_count) || 0} Orders`;
+
+      const besEl = document.getElementById('kpiBespokeCount');
+      if (besEl) besEl.innerText = `${Number(metrics.active_bespoke_count) || 0} Jobs`;
+
+      const fitEl = document.getElementById('kpiFittingsCount');
+      if (fitEl) fitEl.innerText = `${Number(metrics.upcoming_fittings_count) || 0} Clients`;
+
+      const priorityBody = document.getElementById('dashboardPriorityBody');
+      if (!priorityBody) return;
+      const priorityItems = adminState.dashboardPriorityItems || [];
 
       const totalItems = priorityItems.length;
       const pageSize = dashboardPagination.pageSize || 20;
