@@ -3914,6 +3914,15 @@
      * seamlessly to native HTML5 Canvas WebP encoding (100% offline capable).
      */
     async function compressImageToWebP(file) {
+      if (file.size <= 500 * 1024) {
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('Failed to read image file'));
+          reader.readAsDataURL(file);
+        });
+      }
+
       // 1. Try web worker compression library if available
       if (typeof window.imageCompression === 'function') {
         try {
@@ -3992,13 +4001,24 @@
     }
 
     /**
-     * Uploads a compressed WebP image to Supabase Storage bucket.
+     * Uploads an image data URL to Supabase Storage bucket.
      * Upload only occurs during final order submission, NOT upon selection.
      */
     async function uploadDataUrlToSupabaseStorage(client, dataUrl, userId, folder = 'fabrics') {
       try {
         const blob = dataURLtoBlob(dataUrl);
-        const fileName = `${folder}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.webp`;
+        const mimeType = blob.type || 'image/webp';
+        const extensionByMimeType = {
+          'image/webp': 'webp',
+          'image/jpeg': 'jpg',
+          'image/png': 'png',
+          'image/gif': 'gif',
+          'image/avif': 'avif',
+          'image/heic': 'heic',
+          'image/heif': 'heif'
+        };
+        const extension = extensionByMimeType[mimeType] || 'img';
+        const fileName = `${folder}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${extension}`;
         const filePath = userId ? `${userId}/${fileName}` : fileName;
 
         const candidateBuckets = ['product-images', 'product_images', 'custom_orders', 'custom-orders', 'avatars'];
@@ -4009,7 +4029,7 @@
             const { data, error } = await client.storage
               .from(bucket)
               .upload(filePath, blob, {
-                contentType: 'image/webp',
+                contentType: mimeType,
                 cacheControl: '3600',
                 upsert: false
               });
@@ -8210,7 +8230,9 @@
           if (previewImg) previewImg.src = webpDataUrl;
           if (previewContainer) previewContainer.style.display = 'flex';
           if (statusEl) statusEl.innerText = `Cover photo ready (${(file.size / 1024).toFixed(0)}KB original)`;
-          showToast('Cover photo compressed to WebP!');
+          showToast(file.size > 500 * 1024
+            ? 'Cover photo compressed to WebP!'
+            : 'Cover photo is 500 KB or smaller; original format kept.');
         }
       } catch (err) {
         console.error('[Admin] Cover image compression error:', err);
