@@ -96,7 +96,7 @@
       <a href="index.html" style="color: var(--color-text-muted);">Home</a> &nbsp;/&nbsp; 
       <a href="shop.html" style="color: var(--color-text-muted);">Catalog</a> &nbsp;/&nbsp; 
       <a href="shop.html?category=native" style="color: var(--color-text-muted);">Native Wear</a> &nbsp;/&nbsp; 
-      <span style="color: var(--color-obsidian); font-weight: 700;">Signature 3-Piece Agbada Set</span>
+      <span id="pdpBreadcrumbTitle" style="color: var(--color-obsidian); font-weight: 700;">Signature 3-Piece Agbada Set</span>
     </div>
   </div>
 
@@ -1552,6 +1552,8 @@
         // Populate Main Product Details
         const titleEl = document.querySelector('.pdp-title');
         if (titleEl) titleEl.textContent = prod.title;
+        const breadcrumbTitleEl = document.getElementById('pdpBreadcrumbTitle');
+        if (breadcrumbTitleEl) breadcrumbTitleEl.textContent = prod.title;
 
         const eyebrowEl = document.querySelector('.pdp-eyebrow');
         if (eyebrowEl) eyebrowEl.textContent = `${(prod.category || 'Native').toUpperCase()} WEAR • ${(prod.type || 'Made to Order').toUpperCase()}`;
